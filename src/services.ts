@@ -21,11 +21,14 @@ import {
   type WidgetBundleEntry
 } from '@toolbox/widgets'
 import { loadSettings, saveSettings, type StoredSettings } from './config.js'
+import { createNativeCredentialStore, type CredentialStore } from './credentials.js'
+import { randomUUID } from 'node:crypto'
 
 export const USER_AGENT = 'toolbox-nas/0.1.0 (+https://github.com/acsdd/toolbox-nas)'
 
 interface ServicesOptions {
   fetchImpl?: FetchLike
+  credentialStore?: CredentialStore
 }
 
 export interface CryptoState {
@@ -47,6 +50,7 @@ export interface GmailState {
 }
 
 export function createServices(options: ServicesOptions = {}) {
+  const credentials = options.credentialStore ?? createNativeCredentialStore()
   const fetchOptions = { userAgent: USER_AGENT, fetchImpl: options.fetchImpl }
   const settings: { current: StoredSettings } = {
     current: {
@@ -75,7 +79,7 @@ export function createServices(options: ServicesOptions = {}) {
   let monitor = createResourceMonitor({})
 
   async function init(): Promise<void> {
-    settings.current = await loadSettings()
+    settings.current = await loadSettings(credentials)
     crypto.watchlist = normalizeWatchlist(settings.current.cryptoWatchlist)
     monitor = createResourceMonitor({ diskPath: settings.current.resource.diskPath })
     gmail = {
@@ -121,8 +125,12 @@ export function createServices(options: ServicesOptions = {}) {
     const result = await fetchGmailInbox(setup.email, setup.password).catch((cause) => {
       throw new Error(friendlyGmailError(cause))
     })
-    settings.current.gmail = { ...setup, notifications: true }
-    await saveSettings(settings.current)
+    const previous = settings.current.gmail
+    const ref = randomUUID()
+    await credentials.set(ref, setup.password)
+    settings.current.gmail = { email: setup.email, credentialRef: ref, notifications: true }
+    try { await saveSettings(settings.current) } catch (error) { settings.current.gmail = previous; await credentials.delete(ref).catch(() => {}); throw error }
+    if (previous) await credentials.delete(previous.credentialRef).catch(() => {})
     gmail = {
       configured: true,
       email: setup.email,
@@ -135,8 +143,10 @@ export function createServices(options: ServicesOptions = {}) {
   }
 
   async function gmailDisconnect(): Promise<GmailState> {
+    const previous = settings.current.gmail
     settings.current.gmail = null
-    await saveSettings(settings.current)
+    try { await saveSettings(settings.current) } catch (error) { settings.current.gmail = previous; throw error }
+    if (previous) await credentials.delete(previous.credentialRef).catch(() => {})
     gmail = { configured: false, email: '', lastCheck: null, unread: 0, messages: [], error: null }
     return gmail
   }
@@ -148,7 +158,9 @@ export function createServices(options: ServicesOptions = {}) {
       return gmail
     }
     try {
-      const result = await fetchGmailInbox(account.email, account.password)
+      const password = await credentials.get(account.credentialRef)
+      if (!password) throw new Error('Gmail credential is missing; reconnect Gmail.')
+      const result = await fetchGmailInbox(account.email, password)
       gmail = {
         configured: true,
         email: account.email,
@@ -229,8 +241,10 @@ export function createServices(options: ServicesOptions = {}) {
         }
         case 'gmail-announcer':
           // Settings are kept, but the App Password must exist locally.
+          const previous = settings.current.gmail
           settings.current.gmail = null
           await saveSettings(settings.current)
+          if (previous) await credentials.delete(previous.credentialRef).catch(() => {})
           gmail = { configured: false, email: '', lastCheck: null, unread: 0, messages: [], error: null }
           missingCredentials.push(entry.credentialsRef ?? 'gmail/app-password')
           applied.push('gmail-announcer')

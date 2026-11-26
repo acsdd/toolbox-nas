@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@napi-rs/keyring": "^2.1.2",
     "@toolbox/widgets": "file:../toolbox-widgets",
     "fastify": "^5.0.0"
   },

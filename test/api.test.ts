@@ -27,14 +27,25 @@ async function buildTestApp() {
     fetchImpl: fakeFetch([{ id: 'bitcoin', symbol: 'btc', name: 'Bitcoin', current_price: 60000 }])
   })
   await services.init()
-  const app = buildApp(services)
+  const app = buildApp(services, { token: 'test-token' })
   return { services, app }
 }
 
 describe('web api', () => {
+  it('rejects unauthenticated, foreign origin, and rebound-host requests', async () => {
+    const { app } = await buildTestApp()
+    const noToken = await app.inject({ method: 'GET', url: '/api/overview' })
+    assert.equal(noToken.statusCode, 401)
+    const foreign = await app.inject({ method: 'GET', url: '/api/overview', headers: { authorization: 'Bearer test-token', origin: 'https://evil.example', host: 'localhost' } })
+    assert.equal(foreign.statusCode, 403)
+    const rebound = await app.inject({ method: 'GET', url: '/api/overview', headers: { authorization: 'Bearer test-token', host: 'evil.example' } })
+    assert.equal(rebound.statusCode, 403)
+    await app.close()
+  })
+
   it('serves the dashboard page', async () => {
     const { app } = await buildTestApp()
-    const res = await app.inject({ method: 'GET', url: '/' })
+    const res = await app.inject({ headers: { authorization: 'Bearer test-token' }, method: 'GET', url: '/' })
     assert.equal(res.statusCode, 200)
     assert.match(res.body, /toolbox-nas/)
     await app.close()
@@ -42,7 +53,7 @@ describe('web api', () => {
 
   it('serves the dashboard with the shared widget-host pattern (rail on the right)', async () => {
     const { app } = await buildTestApp()
-    const res = await app.inject({ method: 'GET', url: '/' })
+    const res = await app.inject({ headers: { authorization: 'Bearer test-token' }, method: 'GET', url: '/' })
     assert.equal(res.statusCode, 200)
     // Shared portable CSS from @toolbox/widgets is injected.
     assert.match(res.body, /--wh-rail-width/)
@@ -64,7 +75,7 @@ describe('web api', () => {
 
   it('returns an overview with all three widgets', async () => {
     const { app } = await buildTestApp()
-    const res = await app.inject({ method: 'GET', url: '/api/overview' })
+    const res = await app.inject({ headers: { authorization: 'Bearer test-token' }, method: 'GET', url: '/api/overview' })
     assert.equal(res.statusCode, 200)
     const body = res.json()
     assert.ok('crypto' in body && 'gmail' in body && 'resource' in body)
@@ -75,7 +86,7 @@ describe('web api', () => {
 
   it('refreshes crypto prices', async () => {
     const { app } = await buildTestApp()
-    const res = await app.inject({ method: 'POST', url: '/api/crypto/refresh' })
+    const res = await app.inject({ headers: { authorization: 'Bearer test-token' }, method: 'POST', url: '/api/crypto/refresh' })
     assert.equal(res.statusCode, 200)
     assert.equal(res.json().coins[0].price, 60000)
     await app.close()
@@ -83,7 +94,7 @@ describe('web api', () => {
 
   it('updates the watchlist', async () => {
     const { app } = await buildTestApp()
-    const res = await app.inject({
+    const res = await app.inject({ headers: { authorization: 'Bearer test-token' },
       method: 'POST',
       url: '/api/crypto/watchlist',
       payload: { watchlist: ['bitcoin'] }
@@ -95,7 +106,7 @@ describe('web api', () => {
 
   it('rejects an empty watchlist', async () => {
     const { app } = await buildTestApp()
-    const res = await app.inject({
+    const res = await app.inject({ headers: { authorization: 'Bearer test-token' },
       method: 'POST',
       url: '/api/crypto/watchlist',
       payload: { watchlist: [] }
@@ -106,12 +117,12 @@ describe('web api', () => {
 
   it('round-trips a widget bundle through export/import', async () => {
     const { app } = await buildTestApp()
-    const exported = await app.inject({ method: 'GET', url: '/api/widgets/export' })
+    const exported = await app.inject({ headers: { authorization: 'Bearer test-token' }, method: 'GET', url: '/api/widgets/export' })
     assert.equal(exported.statusCode, 200)
     const bundle = exported.json()
     assert.equal(bundle.format, 'toolbox-widgets')
 
-    const imported = await app.inject({
+    const imported = await app.inject({ headers: { authorization: 'Bearer test-token' },
       method: 'POST',
       url: '/api/widgets/import',
       payload: bundle
@@ -123,7 +134,7 @@ describe('web api', () => {
 
   it('rejects a malformed bundle', async () => {
     const { app } = await buildTestApp()
-    const res = await app.inject({
+    const res = await app.inject({ headers: { authorization: 'Bearer test-token' },
       method: 'POST',
       url: '/api/widgets/import',
       payload: { format: 'nope' }

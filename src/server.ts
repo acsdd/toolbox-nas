@@ -2,6 +2,7 @@
  * toolbox-nas web app: Fastify JSON API + single-page dashboard.
  */
 import Fastify, { type FastifyInstance } from 'fastify'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { WIDGET_HOST_CSS } from '@toolbox/widgets'
 import type { Services } from './services.js'
 
@@ -73,21 +74,32 @@ function showScreen(id) {
   document.querySelectorAll('.rail-tool').forEach((b) => b.classList.toggle('active', b.dataset.scr === id))
 }
 document.querySelectorAll('.rail-tool').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.scr)))
+async function api(path, options = {}) {
+  let token = sessionStorage.getItem('toolbox-nas-token') || ''
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!token) token = prompt('Enter the Toolbox NAS access token shown at startup:') || ''
+    if (!token) throw new Error('Access token required')
+    const res = await fetch(path, { ...options, headers: { ...options.headers, Authorization: 'Bearer ' + token } })
+    if (res.status !== 401) { sessionStorage.setItem('toolbox-nas-token', token); return res }
+    sessionStorage.removeItem('toolbox-nas-token'); token = ''
+  }
+  throw new Error('Access token was not accepted')
+}
 async function act(path, target) {
-  const res = await fetch(path, { method: 'POST' })
+  const res = await api(path, { method: 'POST' })
   document.getElementById(target).textContent = JSON.stringify(await res.json(), null, 2)
 }
 async function exportBundle() {
-  const res = await fetch('/api/widgets/export')
+  const res = await api('/api/widgets/export')
   document.getElementById('bundle').textContent = await res.text()
 }
 async function importBundle() {
   const raw = document.getElementById('importBox').value
-  const res = await fetch('/api/widgets/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: raw })
+  const res = await api('/api/widgets/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: raw })
   document.getElementById('importResult').textContent = JSON.stringify(await res.json(), null, 2)
 }
 async function boot() {
-  const res = await fetch('/api/overview')
+  const res = await api('/api/overview')
   const data = await res.json()
   document.getElementById('crypto').textContent = JSON.stringify(data.crypto, null, 2)
   document.getElementById('gmail').textContent = JSON.stringify(data.gmail, null, 2)
@@ -100,8 +112,23 @@ boot()
 </body>
 </html>`
 
-export function buildApp(services: Services): FastifyInstance {
-  const app = Fastify({ logger: false })
+export function buildApp(services: Services, options: { token?: string; host?: string; port?: number; tls?: { key: Buffer; cert: Buffer } } = {}): FastifyInstance {
+  const app = Fastify({ logger: false, ...(options.tls ? { https: options.tls } : {}) })
+  const token = options.token ?? randomBytes(32).toString('hex')
+  const allowed = new Set(['127.0.0.1', 'localhost', '[::1]', ...(options.host ? [options.host.toLowerCase()] : [])])
+  app.addHook('onRequest', async (request, reply) => {
+    let target: URL
+    try { target = new URL((options.tls ? 'https://' : 'http://') + request.headers.host) } catch { return reply.code(403).send({ error: 'Forbidden host' }) }
+    if (!allowed.has(target.hostname.toLowerCase()) || (options.port !== undefined && Number(target.port || (options.tls ? 443 : 80)) !== options.port)) return reply.code(403).send({ error: 'Forbidden host' })
+    const origin = request.headers.origin
+    const site = request.headers['sec-fetch-site']
+    if ((origin && origin !== target.origin) || (site && site !== 'same-origin' && site !== 'none')) return reply.code(403).send({ error: 'Forbidden origin' })
+    if (request.url.split('?')[0].startsWith('/api/')) {
+      const supplied = request.headers.authorization?.replace(/^Bearer /, '') ?? ''
+      const candidate = Buffer.from(supplied), expected = Buffer.from(token)
+      if (candidate.length !== expected.length || !timingSafeEqual(candidate, expected)) return reply.code(401).send({ error: 'Access token required' })
+    }
+  })
 
   app.get('/', async (_req, reply) => {
     reply.type('text/html; charset=utf-8')

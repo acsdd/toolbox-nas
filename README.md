@@ -35,12 +35,16 @@ npm start          # http://127.0.0.1:3852/
 ```
 
 Bind address and port come from `TOOLBOX_NAS_HOST` / `TOOLBOX_NAS_PORT`.
-The default is localhost-only and there is **no authentication yet** — do not
-expose it to a LAN without adding auth first.
+A random access token is printed at startup for local use; enter it in the dashboard
+or send it as `Authorization: Bearer <token>` to API routes. For a persistent
+local token set `TOOLBOX_NAS_TOKEN`. LAN access requires a specific bind address,
+a token of at least 32 characters, and TLS files in `TOOLBOX_NAS_TLS_CERT` and
+`TOOLBOX_NAS_TLS_KEY`. Keep the token private and trust the server certificate.
 
-Settings live in `~/.toolbox-nas/settings.json` (override with `TOOLBOX_NAS_HOME`),
-written owner-readable only (`0600`). **Note:** the Gmail App Password is stored
-there until vault integration lands — treat the file as sensitive.
+Settings live in `~/.toolbox-nas/settings.json` (override with `TOOLBOX_NAS_HOME`).
+Gmail App Passwords are held in the operating-system credential store. Existing
+plaintext settings are migrated after secure storage succeeds; if the credential
+store is unavailable, startup fails and the original settings are preserved.
 
 ## Development
 
