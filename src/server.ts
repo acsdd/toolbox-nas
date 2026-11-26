@@ -2,6 +2,7 @@
  * toolbox-nas web app: Fastify JSON API + single-page dashboard.
  */
 import Fastify, { type FastifyInstance } from 'fastify'
+import { WIDGET_HOST_CSS } from '@toolbox/widgets'
 import type { Services } from './services.js'
 
 const PAGE = `<!doctype html>
@@ -11,9 +12,10 @@ const PAGE = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>toolbox-nas</title>
 <style>
-  :root { color-scheme: dark; --bg: #0d1117; --card: #161b22; --border: #30363d; --text: #e6edf3; --muted: #8b949e; --accent: #3fb950; }
+${WIDGET_HOST_CSS}
+  :root { color-scheme: dark; --bg: #0d1117; --card: #161b22; --border: #30363d; --text: #e6edf3; --muted: #8b949e; --accent: #3fb950; --border-soft: #30363d; }
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, sans-serif; }
+  body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, sans-serif; }
   h1 { font-size: 18px; margin: 0 0 4px; }
   .muted { color: var(--muted); font-size: 12px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 16px; }
@@ -23,25 +25,54 @@ const PAGE = `<!doctype html>
   button { margin-top: 10px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 6px; background: #21262d; color: var(--text); cursor: pointer; }
   button:hover { border-color: var(--accent); }
   textarea { width: 100%; min-height: 90px; margin-top: 10px; background: #0d1117; color: var(--text); border: 1px solid var(--border); border-radius: 6px; font: 12px/1.4 monospace; }
+  .hidden { display: none !important; }
+  /* Widget host: glued stage on the left, vertical tool rail on the right. */
+  .nas-body { height: 100%; }
+  .nas-body .host-screen { padding: 20px 22px 26px; }
+  .nas-body .tool-rail { background: linear-gradient(180deg, #161b22, #0d1117); }
+  .nas-body .rail-tool { margin-top: 0; background: transparent; font-size: 16px; line-height: 1; }
 </style>
 </head>
 <body>
-  <h1>toolbox-nas</h1>
-  <div class="muted">NAS companion · shares widgets with Toolbox and toolbox-mcp</div>
-  <div class="grid">
-    <div class="card"><h2>Crypto watch</h2><pre id="crypto">…</pre><button onclick="act('/api/crypto/refresh', 'crypto')">Refresh prices</button></div>
-    <div class="card"><h2>Gmail announcer</h2><pre id="gmail">…</pre><button onclick="act('/api/gmail/check', 'gmail')">Check inbox</button></div>
-    <div class="card"><h2>Resource monitor</h2><pre id="resource">…</pre><button onclick="act('/api/system/stats', 'resource')">Refresh stats</button></div>
-    <div class="card">
-      <h2>Widget bundle</h2>
-      <pre id="bundle">…</pre>
-      <button onclick="exportBundle()">Export widgets</button>
-      <textarea id="importBox" placeholder='Paste a bundle from Toolbox or toolbox-mcp, then press Import'></textarea>
-      <button onclick="importBundle()">Import bundle</button>
-      <pre id="importResult"></pre>
-    </div>
+  <div class="app-body mode-host nas-body">
+    <main class="content">
+      <div class="host-screen">
+        <h1>toolbox-nas</h1>
+        <div class="muted">NAS companion · shares widgets with Toolbox and toolbox-mcp</div>
+        <div class="grid">
+          <div class="card" id="card-crypto"><h2>Crypto watch</h2><pre id="crypto">…</pre><button onclick="act('/api/crypto/refresh', 'crypto')">Refresh prices</button></div>
+          <div class="card" id="card-gmail"><h2>Gmail announcer</h2><pre id="gmail">…</pre><button onclick="act('/api/gmail/check', 'gmail')">Check inbox</button></div>
+          <div class="card" id="card-resource"><h2>Resource monitor</h2><pre id="resource">…</pre><button onclick="act('/api/system/stats', 'resource')">Refresh stats</button></div>
+          <div class="card" id="card-bundle">
+            <h2>Widget bundle</h2>
+            <pre id="bundle">…</pre>
+            <button onclick="exportBundle()">Export widgets</button>
+            <textarea id="importBox" placeholder='Paste a bundle from Toolbox or toolbox-mcp, then press Import'></textarea>
+            <button onclick="importBundle()">Import bundle</button>
+            <pre id="importResult"></pre>
+          </div>
+        </div>
+      </div>
+    </main>
+    <nav class="tool-rail" aria-label="Widgets">
+      <div class="rail-tools">
+        <button class="rail-tool active" data-scr="overview" title="Overview" aria-label="Overview">▣</button>
+        <button class="rail-tool" data-scr="crypto" title="Crypto watch" aria-label="Crypto watch">⌁</button>
+        <button class="rail-tool" data-scr="gmail" title="Gmail announcer" aria-label="Gmail announcer">@</button>
+        <button class="rail-tool" data-scr="resource" title="Resource monitor" aria-label="Resource monitor">▤</button>
+        <button class="rail-tool" data-scr="bundle" title="Widget bundle" aria-label="Widget bundle">⇄</button>
+      </div>
+    </nav>
   </div>
 <script>
+const SCREENS = ['crypto', 'gmail', 'resource', 'bundle']
+function showScreen(id) {
+  for (const s of SCREENS) {
+    document.getElementById('card-' + s).classList.toggle('hidden', id !== 'overview' && id !== s)
+  }
+  document.querySelectorAll('.rail-tool').forEach((b) => b.classList.toggle('active', b.dataset.scr === id))
+}
+document.querySelectorAll('.rail-tool').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.scr)))
 async function act(path, target) {
   const res = await fetch(path, { method: 'POST' })
   document.getElementById(target).textContent = JSON.stringify(await res.json(), null, 2)
@@ -62,6 +93,7 @@ async function boot() {
   document.getElementById('gmail').textContent = JSON.stringify(data.gmail, null, 2)
   document.getElementById('resource').textContent = JSON.stringify(data.resource, null, 2)
   exportBundle()
+  showScreen('overview')
 }
 boot()
 </script>

@@ -40,6 +40,28 @@ describe('web api', () => {
     await app.close()
   })
 
+  it('serves the dashboard with the shared widget-host pattern (rail on the right)', async () => {
+    const { app } = await buildTestApp()
+    const res = await app.inject({ method: 'GET', url: '/' })
+    assert.equal(res.statusCode, 200)
+    // Shared portable CSS from @toolbox/widgets is injected.
+    assert.match(res.body, /--wh-rail-width/)
+    assert.match(res.body, /\.mode-full > \.player-page/)
+    // Glued stage + vertical rail, content first so the rail sits on the right.
+    assert.match(res.body, /class="app-body mode-host/)
+    assert.match(res.body, /class="host-screen"/)
+    assert.match(res.body, /class="tool-rail"/)
+    const contentAt = res.body.indexOf('<main class="content">')
+    const railAt = res.body.indexOf('<nav class="tool-rail"')
+    assert.ok(contentAt >= 0 && railAt > contentAt, 'rail must follow the glued content')
+    // Existing widget cards are reused as-is and switchable from the rail.
+    for (const id of ['card-crypto', 'card-gmail', 'card-resource', 'card-bundle']) {
+      assert.ok(res.body.includes(`id="${id}"`), `missing ${id}`)
+    }
+    assert.match(res.body, /data-scr="overview"/)
+    await app.close()
+  })
+
   it('returns an overview with all three widgets', async () => {
     const { app } = await buildTestApp()
     const res = await app.inject({ method: 'GET', url: '/api/overview' })
