@@ -11,27 +11,62 @@ const PAGE = `<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," />
 <title>toolbox-nas</title>
 <style>
 ${WIDGET_HOST_CSS}
-  :root { color-scheme: dark; --bg: #0d1117; --card: #161b22; --border: #30363d; --text: #e6edf3; --muted: #8b949e; --accent: #3fb950; --border-soft: #30363d; }
+  /* Toolbox family foundation (brand-assets/family-ui), embedded because this
+     dashboard is a single served page. NAS keeps its blue identity. */
+  :root {
+    color-scheme: dark;
+    --family-font: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+    --family-mono: 'Cascadia Mono', ui-monospace, Consolas, 'IBM Plex Mono', monospace;
+    --family-radius-control: 10px;
+    --family-radius-card: 18px;
+    --family-radius-feature: 24px;
+    --family-duration: 160ms;
+    --family-ease: cubic-bezier(.2, .7, .2, 1);
+    --family-glass-shine: 16%;
+    --family-glass-sheen: linear-gradient(155deg, color-mix(in srgb, white var(--family-glass-shine), transparent), transparent 56%);
+    --family-glass-edge: inset 0 1px 0 color-mix(in srgb, white max(20%, var(--family-glass-shine)), transparent), inset 0 -1px 0 #00000012;
+    --family-glass-shadow: var(--family-glass-edge), 0 6px 20px #0000001c;
+    --bg: #101219; --panel: #191c26; --panel-2: #151821; --panel-raised: #232735;
+    --border: #3d4356; --border-soft: #2a2f3e;
+    --text: #f2f3fa; --muted: #b0b6ca; --dim: #989fb5;
+    --accent: #73b5ee; --action-text: #082033;
+    --family-focus: var(--accent);
+    --family-selection: color-mix(in srgb, var(--accent) 32%, transparent);
+  }
+  :root[data-theme="day"] {
+    color-scheme: light;
+    --bg: #f5f6fb; --panel: #ffffff; --panel-2: #f7f8fc; --panel-raised: #eaeef9;
+    --border: #b2bad0; --border-soft: #dce0ec;
+    --text: #202536; --muted: #535e78; --dim: #606b82;
+    --accent: #2f6e9e; --action-text: #ffffff;
+    --family-glass-edge: inset 0 1px 0 #fffffff2, inset 0 -1px 0 #22224d0d;
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; height: 100vh; overflow: hidden; background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, sans-serif; }
-  h1 { font-size: 18px; margin: 0 0 4px; }
+  body { margin: 0; height: 100vh; overflow: hidden; color: var(--text); background: radial-gradient(ellipse at 85% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 52%), var(--bg); font: 13px/1.5 var(--family-font); -webkit-font-smoothing: antialiased; }
+  :where(button, input, select, textarea) { font: inherit; }
+  :where(button, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  ::selection { background: var(--family-selection); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+  @media (forced-colors: active) { :where(button):focus-visible { outline: 2px solid Highlight; } }
+  h1 { font-size: 20px; font-weight: 600; letter-spacing: -.02em; margin: 0 0 4px; }
   .muted { color: var(--muted); font-size: 12px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 16px; }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
-  .card h2 { font-size: 13px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-  pre { white-space: pre-wrap; word-break: break-word; margin: 0; font-size: 12px; max-height: 280px; overflow: auto; }
-  button { margin-top: 10px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 6px; background: #21262d; color: var(--text); cursor: pointer; }
-  button:hover { border-color: var(--accent); }
-  textarea { width: 100%; min-height: 90px; margin-top: 10px; background: #0d1117; color: var(--text); border: 1px solid var(--border); border-radius: 6px; font: 12px/1.4 monospace; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 20px; align-items: start; }
+  .card { padding: 18px; border: 1px solid var(--border-soft); border-radius: var(--family-radius-card); background: var(--family-glass-sheen), linear-gradient(180deg, var(--panel), var(--panel-2)); box-shadow: var(--family-glass-shadow); }
+  .card h2 { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px; font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  pre { max-height: 280px; margin: 0; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 12px/1.6 var(--family-mono); color: var(--muted); }
+  button { min-height: 36px; margin-top: 12px; padding: 0 14px; border: 1px solid var(--border); border-radius: var(--family-radius-control); background: var(--family-glass-sheen), var(--panel-raised); color: var(--text); cursor: pointer; transition: border-color var(--family-duration) var(--family-ease), color var(--family-duration) var(--family-ease); }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  textarea { width: 100%; min-height: 90px; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: var(--family-radius-control); background: var(--bg); color: var(--text); font: 12px/1.5 var(--family-mono); }
   .hidden { display: none !important; }
   /* Widget host: glued stage on the left, vertical tool rail on the right. */
   .nas-body { height: 100%; }
-  .nas-body .host-screen { padding: 20px 22px 26px; }
-  .nas-body .tool-rail { background: linear-gradient(180deg, #161b22, #0d1117); }
+  .nas-body .host-screen { padding: 24px 24px 32px; }
   .nas-body .rail-tool { margin-top: 0; background: transparent; font-size: 16px; line-height: 1; }
+  .rail-actions { gap: 8px; padding-bottom: 4px; }
 </style>
 </head>
 <body>
@@ -57,23 +92,44 @@ ${WIDGET_HOST_CSS}
     </main>
     <nav class="tool-rail" aria-label="Widgets">
       <div class="rail-tools">
-        <button class="rail-tool active" data-scr="overview" title="Overview" aria-label="Overview">▣</button>
-        <button class="rail-tool" data-scr="crypto" title="Crypto watch" aria-label="Crypto watch">⌁</button>
-        <button class="rail-tool" data-scr="gmail" title="Gmail announcer" aria-label="Gmail announcer">@</button>
-        <button class="rail-tool" data-scr="resource" title="Resource monitor" aria-label="Resource monitor">▤</button>
-        <button class="rail-tool" data-scr="bundle" title="Widget bundle" aria-label="Widget bundle">⇄</button>
+        <button class="rail-tool active" data-scr="overview" title="Overview" aria-label="Overview" aria-pressed="true">▣</button>
+        <button class="rail-tool" data-scr="crypto" title="Crypto watch" aria-label="Crypto watch" aria-pressed="false">⌁</button>
+        <button class="rail-tool" data-scr="gmail" title="Gmail announcer" aria-label="Gmail announcer" aria-pressed="false">@</button>
+        <button class="rail-tool" data-scr="resource" title="Resource monitor" aria-label="Resource monitor" aria-pressed="false">▤</button>
+        <button class="rail-tool" data-scr="bundle" title="Widget bundle" aria-label="Widget bundle" aria-pressed="false">⇄</button>
+      </div>
+      <div class="rail-actions">
+        <button class="rail-tool" id="themeToggle" title="Switch to day theme" aria-label="Switch to day theme" aria-pressed="false">☀</button>
       </div>
     </nav>
   </div>
 <script>
 const SCREENS = ['crypto', 'gmail', 'resource', 'bundle']
+const THEME_KEY = 'toolbox.nas.appearance.theme'
 function showScreen(id) {
   for (const s of SCREENS) {
     document.getElementById('card-' + s).classList.toggle('hidden', id !== 'overview' && id !== s)
   }
-  document.querySelectorAll('.rail-tool').forEach((b) => b.classList.toggle('active', b.dataset.scr === id))
+  document.querySelectorAll('.rail-tools .rail-tool').forEach((b) => {
+    const on = b.dataset.scr === id
+    b.classList.toggle('active', on)
+    b.setAttribute('aria-pressed', String(on))
+  })
 }
-document.querySelectorAll('.rail-tool').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.scr)))
+document.querySelectorAll('.rail-tools .rail-tool').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.scr)))
+const themeButton = document.getElementById('themeToggle')
+function applyTheme(theme) {
+  const light = theme === 'day'
+  document.documentElement.dataset.theme = light ? 'day' : 'night'
+  const label = light ? 'Switch to night theme' : 'Switch to day theme'
+  themeButton.textContent = light ? '☾' : '☀'
+  themeButton.title = label
+  themeButton.setAttribute('aria-label', label)
+  themeButton.setAttribute('aria-pressed', String(light))
+  try { localStorage.setItem(THEME_KEY, light ? 'day' : 'night') } catch {}
+}
+themeButton.addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'day' ? 'night' : 'day'))
+try { applyTheme(localStorage.getItem(THEME_KEY) === 'day' ? 'day' : 'night') } catch { applyTheme('night') }
 async function api(path, options = {}) {
   let token = sessionStorage.getItem('toolbox-nas-token') || ''
   for (let attempt = 0; attempt < 2; attempt++) {

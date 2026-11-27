@@ -73,6 +73,20 @@ describe('web api', () => {
     await app.close()
   })
 
+  it('adopts the family foundation in the dashboard', async () => {
+    const { app } = await buildTestApp()
+    const res = await app.inject({ headers: { authorization: 'Bearer test-token' }, method: 'GET', url: '/' })
+    assert.equal(res.statusCode, 200)
+    // Family tokens, NAS blue identity, night/day themes and the shared focus ring.
+    assert.match(res.body, /--family-font/)
+    assert.match(res.body, /--family-radius-card/)
+    assert.match(res.body, /--accent:\s*#73b5ee/i)
+    assert.match(res.body, /:root\[data-theme="day"\]/)
+    assert.match(res.body, /toolbox\.nas\.appearance\.theme/)
+    assert.match(res.body, /outline:\s*2px solid var\(--accent\)/)
+    await app.close()
+  })
+
   it('returns an overview with all three widgets', async () => {
     const { app } = await buildTestApp()
     const res = await app.inject({ headers: { authorization: 'Bearer test-token' }, method: 'GET', url: '/api/overview' })
