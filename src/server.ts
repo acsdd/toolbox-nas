@@ -6,9 +6,34 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Services } from './services.js'
 import { DASHBOARD_HTML } from './dashboard.js'
 import { APP_NAME, APP_VERSION } from './version.js'
-import { ApiError, badRequest, errorBody, notFound, toApiError } from './errors.js'
+import { ApiError, badRequest, errorBody, notFound, toApiError, tooMany } from './errors.js'
 
 export type RouteModule = (app: FastifyInstance, services: Services) => void | Promise<void>
+
+interface Bucket { fails: number; resetAt: number }
+
+/** Per-source failed-token window. limit <= 0 disables tracking entirely so
+ * loopback tests and local use are unaffected. */
+function createThrottle(limit: number) {
+  const buckets = new Map<string, Bucket>()
+  const enabled = limit > 0
+  return {
+    blocked(key: string) {
+      if (!enabled) return false
+      const b = buckets.get(key)
+      if (!b) return false
+      if (b.resetAt < Date.now()) { buckets.delete(key); return false }
+      return b.fails >= limit
+    },
+    fail(key: string) {
+      if (!enabled) return
+      const b = buckets.get(key) ?? { fails: 0, resetAt: Date.now() + 60_000 }
+      b.fails += 1
+      buckets.set(key, b)
+    },
+    pass(key: string) { buckets.delete(key) }
+  }
+}
 
 /** Boundary check for list payloads; the empty case stays with the widget so
  * its message carries the route's stable code. */
@@ -30,10 +55,12 @@ async function fromWidget<T>(run: () => Promise<T>, code: string): Promise<T> {
   }
 }
 
-export function buildApp(services: Services, options: { token?: string; host?: string; port?: number; tls?: { key: Buffer; cert: Buffer }; routes?: RouteModule[] } = {}): FastifyInstance {
+export function buildApp(services: Services, options: { token?: string; host?: string; port?: number; tls?: { key: Buffer; cert: Buffer }; routes?: RouteModule[]; maxAuthFailures?: number } = {}): FastifyInstance {
   const app = Fastify({ logger: false, ...(options.tls ? { https: options.tls } : {}) })
   const token = options.token ?? randomBytes(32).toString('hex')
   const startedAt = Date.now()
+  const maxFailures = options.maxAuthFailures ?? (options.host && !['127.0.0.1', 'localhost', '::1'].includes(options.host.toLowerCase()) ? 10 : 0)
+  const throttle = createThrottle(maxFailures)
   const allowed = new Set(['127.0.0.1', 'localhost', '[::1]', ...(options.host ? [options.host.toLowerCase()] : [])])
   app.addHook('onRequest', async (request, reply) => {
     let target: URL
@@ -43,9 +70,15 @@ export function buildApp(services: Services, options: { token?: string; host?: s
     const site = request.headers['sec-fetch-site']
     if ((origin && origin !== target.origin) || (site && site !== 'same-origin' && site !== 'none')) return reply.code(403).send({ error: 'Forbidden origin' })
     if (request.url.split('?')[0].startsWith('/api/')) {
+      const source = request.headers['x-forwarded-for']?.toString().split(',')[0].trim() || request.ip || 'local'
+      if (throttle.blocked(source)) return reply.code(429).send(errorBody(tooMany()))
       const supplied = request.headers.authorization?.replace(/^Bearer /, '') ?? ''
       const candidate = Buffer.from(supplied), expected = Buffer.from(token)
-      if (candidate.length !== expected.length || !timingSafeEqual(candidate, expected)) return reply.code(401).send({ error: 'Access token required' })
+      if (candidate.length !== expected.length || !timingSafeEqual(candidate, expected)) {
+        throttle.fail(source)
+        return reply.code(401).send({ error: 'Access token required' })
+      }
+      throttle.pass(source)
     }
   })
 
