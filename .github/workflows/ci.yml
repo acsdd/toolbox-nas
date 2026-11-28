@@ -10,7 +10,13 @@ permissions:
 
 jobs:
   test:
-    runs-on: windows-latest
+    # The credential store has a Linux secret-service branch (src/credentials.ts),
+    # so the suite has to run there too, not only on the NAS target OS.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -25,10 +31,42 @@ jobs:
         run: npm install --omit=dev
         working-directory: ../toolbox-widgets
 
+      # toolbox-persistence is also a file: dependency. Nothing imports it
+      # statically (src/persist.ts loads it dynamically), but npm still needs
+      # the directory to exist to link it.
+      - name: Fetch persistence package
+        shell: bash
+        run: git clone https://github.com/acsdd/toolbox-persistence.git ../toolbox-persistence
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
 
+      # @napi-rs/keyring builds/loads against libsecret on Linux.
+      - name: Install Linux secret service
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev
+
       - run: npm install
       - run: npm run typecheck
       - run: npm test
+        shell: bash
+
+      - name: Coverage
+        shell: bash
+        run: npx --yes c8 --reporter=text node --test "test/**/*.test.ts"
+
+      # Advisory only: a transitive high finding must not block the release leg.
+      - name: Dependency audit
+        shell: bash
+        continue-on-error: true
+        run: npm audit --audit-level=high
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.os }}
+          path: coverage/
+          if-no-files-found: ignore
+          retention-days: 14
