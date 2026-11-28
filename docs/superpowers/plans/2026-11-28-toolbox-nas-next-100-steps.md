@@ -104,8 +104,18 @@ export type RouteModule = (app: FastifyInstance, services: Services) => void | P
 extend the options object type with `routes?: RouteModule[]`, and just before `return app` add:
 
 ```ts
-for (const register of options.routes ?? []) await register(app, services)
+// Implemented as a Fastify plugin so buildApp stays synchronous (tests assign
+// the return value directly). Fastify awaits the modules during ready(), which
+// listen() and inject() both trigger.
+if (options.routes?.length) {
+  const modules = options.routes
+  app.register(async (instance) => {
+    for (const register of modules) await register(instance, services)
+  })
+}
 ```
+
+Do **not** make `buildApp` async: `test/api.test.ts` and `src/index.ts` use its return value synchronously. Route modules must therefore keep their own bodies awaited by Fastify, and anything that must exist before the plugin scope (content-type parsers, error handlers) belongs at the top level of `buildApp` — Track A owns that.
 
 - [ ] **Step 6 — Verify and commit the foundation.** Run `npm run typecheck && npm test`. Expect the existing suite to pass unchanged (the two 500 assertions still pass because no behaviour changed). Then:
 

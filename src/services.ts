@@ -22,9 +22,10 @@ import {
 } from '@toolbox/widgets'
 import { loadSettings, saveSettings, type StoredSettings } from './config.js'
 import { createNativeCredentialStore, type CredentialStore } from './credentials.js'
+import { USER_AGENT } from './version.js'
 import { randomUUID } from 'node:crypto'
 
-export const USER_AGENT = 'toolbox-nas/0.1.0 (+https://github.com/acsdd/toolbox-nas)'
+export { USER_AGENT }
 
 interface ServicesOptions {
   fetchImpl?: FetchLike
