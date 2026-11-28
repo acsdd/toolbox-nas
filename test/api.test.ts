@@ -125,7 +125,8 @@ describe('web api', () => {
       url: '/api/crypto/watchlist',
       payload: { watchlist: [] }
     })
-    assert.equal(res.statusCode, 500)
+    assert.equal(res.statusCode, 400)
+    assert.equal(res.json().error.code, 'WATCHLIST_EMPTY')
     await app.close()
   })
 
@@ -153,7 +154,57 @@ describe('web api', () => {
       url: '/api/widgets/import',
       payload: { format: 'nope' }
     })
-    assert.equal(res.statusCode, 500)
+    assert.equal(res.statusCode, 400)
+    assert.equal(res.json().error.code, 'BUNDLE_FORMAT')
+    await app.close()
+  })
+
+  it('answers 404 with the shared error shape', async () => {
+    const { app } = await buildTestApp()
+    const res = await app.inject({ headers: { authorization: 'Bearer test-token' }, method: 'GET', url: '/api/crypto/series?id=nope&days=1' })
+    assert.ok(res.statusCode === 400 || res.statusCode === 404)
+    assert.match(res.json().error.code, /.+/)
+    await app.close()
+  })
+
+  it('never leaks an upstream failure message to the client', async () => {
+    const services = createServices({ fetchImpl: async () => { throw new Error('getaddrinfo ENOTFOUND api.coingecko.com') } })
+    await services.init()
+    const app = buildApp(services, { token: 'test-token' })
+    const res = await app.inject({ headers: { authorization: 'Bearer test-token' }, method: 'POST', url: '/api/crypto/refresh' })
+    assert.equal(res.statusCode, 200)
+    // The widget core wraps transport failures in a friendly message; the raw
+    // DNS error must not surface on the wire.
+    assert.match(String(res.json().error), /Could not reach CoinGecko/)
+    assert.doesNotMatch(JSON.stringify(res.json()), /ENOTFOUND|getaddrinfo/)
+    await app.close()
+  })
+
+  it('rejects a non-object watchlist payload with 400', async () => {
+    const { app } = await buildTestApp()
+    const res = await app.inject({ headers: { authorization: 'Bearer test-token' }, method: 'POST', url: '/api/crypto/watchlist', payload: 'bitcoin' as unknown as object })
+    assert.equal(res.statusCode, 400)
+    await app.close()
+  })
+
+  it('serves /healthz without a token and reports the build', async () => {
+    const { app } = await buildTestApp()
+    const res = await app.inject({ method: 'GET', url: '/healthz' })
+    assert.equal(res.statusCode, 200)
+    const body = res.json()
+    assert.equal(body.status, 'ok')
+    assert.equal(body.app, 'toolbox-nas')
+    assert.equal(typeof body.version, 'string')
+    assert.deepEqual(body.widgets, ['crypto-watch', 'gmail-announcer', 'resource-monitor'])
+    assert.ok(Number.isFinite(body.uptimeSec) && body.uptimeSec >= 0)
+    await app.close()
+  })
+
+  it('keeps /api/* protected while / and /healthz are open', async () => {
+    const { app } = await buildTestApp()
+    assert.equal((await app.inject({ method: 'GET', url: '/api/system/stats' })).statusCode, 401)
+    assert.equal((await app.inject({ method: 'GET', url: '/healthz' })).statusCode, 200)
+    assert.equal((await app.inject({ method: 'GET', url: '/' })).statusCode, 200)
     await app.close()
   })
 })

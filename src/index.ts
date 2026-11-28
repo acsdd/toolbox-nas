@@ -8,6 +8,7 @@ import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServices } from './services.js'
 import { buildApp } from './server.js'
+import { APP_NAME } from './version.js'
 
 const host = process.env.TOOLBOX_NAS_HOST ?? '127.0.0.1'
 const port = Number(process.env.TOOLBOX_NAS_PORT ?? 3852)
@@ -25,7 +26,33 @@ const token = process.env.TOOLBOX_NAS_TOKEN || randomBytes(32).toString('hex')
 const services = createServices()
 await services.init()
 
-const app = buildApp(services, { token, host, port, tls })
+// Port 0 asks the OS for an ephemeral port; the Host-header guard would then
+// never match, so skip it and validate the real port is reported at startup.
+const app = buildApp(services, { token, host, port: port || undefined, tls })
 await app.listen({ host, port })
-console.log(`toolbox-nas ready: ${tls ? 'https' : 'http'}://${host}:${port}/`)
+const boundPort = (app.server.address() as { port: number } | null)?.port ?? port
+console.log(`${APP_NAME} ready: ${tls ? 'https' : 'http'}://${host}:${boundPort}/`)
 if (loopback && !process.env.TOOLBOX_NAS_TOKEN) console.log(`Local access token: ${token}`)
+
+let closing = false
+async function shutdown(signal: string): Promise<void> {
+  if (closing) return
+  closing = true
+  console.log(`${APP_NAME} received ${signal}, closing`)
+  const hardExit = setTimeout(() => process.exit(1), 5_000)
+  hardExit.unref()
+  try {
+    // Track C may add services.close(); keep this optional so the daemon
+    // builds without the scheduler present.
+    const closable = services as { close?: () => Promise<void> }
+    await closable.close?.()
+    await app.close()
+    clearTimeout(hardExit)
+    process.exit(0)
+  } catch (error) {
+    console.error('shutdown failed:', error instanceof Error ? error.message : error)
+    process.exit(1)
+  }
+}
+process.on('SIGINT', () => void shutdown('SIGINT'))
+process.on('SIGTERM', () => void shutdown('SIGTERM'))
