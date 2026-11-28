@@ -1,0 +1,70 @@
+{
+  "plan": "toolbox-nas next 100 steps",
+  "version": "0.2.0",
+  "source": "docs/superpowers/plans/2026-11-28-toolbox-nas-next-100-steps.md",
+  "specSource": "docs/ASSESSMENT-2026-11-28.md",
+  "authoredUtc": "2026-11-28T15:05:00Z",
+  "baseCommit": "75c80b3",
+  "execution": "four parallel tracks in isolated worktrees, merged and verified sequentially",
+  "tracks": [
+    {
+      "id": "a",
+      "title": "API contract and process lifecycle",
+      "firstStep": 7,
+      "lastStep": 30,
+      "owns": ["src/errors.ts", "src/server.ts", "src/index.ts", "test/api.test.ts", "test/errors.test.ts", "test/security.test.ts", "test/lifecycle.test.ts"],
+      "closes": ["H1", "H4", "M2", "M4"],
+      "deliverables": ["4xx error taxonomy with codes", "GET /healthz without token", "token failure throttle returning 429", "SIGINT and SIGTERM graceful shutdown"]
+    },
+    {
+      "id": "b",
+      "title": "Dashboard capability",
+      "firstStep": 31,
+      "lastStep": 48,
+      "owns": ["src/dashboard.ts", "test/dashboard.test.ts"],
+      "closes": ["M1", "M3", "M5"],
+      "deliverables": ["inline token panel replacing the prompt loop", "error banner", "watchlist editor with price sparklines", "Gmail connect and disconnect form", "top process table", "auto refresh toggle persisted locally"]
+    },
+    {
+      "id": "c",
+      "title": "Announcement engine",
+      "firstStep": 49,
+      "lastStep": 63,
+      "owns": ["src/config.ts", "src/services.ts", "src/notify.ts", "src/scheduler.ts", "src/routes/announce.ts", "test/config.test.ts", "test/notify.test.ts", "test/scheduler.test.ts", "test/announce.test.ts"],
+      "closes": ["H3"],
+      "deliverables": ["settings version 2 with announce block", "webhook notifier", "non overlapping scheduler with exponential backoff", "announce status run enable and target routes"]
+    },
+    {
+      "id": "d",
+      "title": "Persistence, release and docs",
+      "firstStep": 64,
+      "lastStep": 83,
+      "owns": ["package.json", "src/persist.ts", "src/routes/system.ts", "test/persist.test.ts", "CHANGELOG.md", "README.md", "docs/ARCHITECTURE.md", "docs/UAT-CHECKLIST.md", ".github/workflows/ci.yml", "scripts/register-nas.mjs", "scripts/nas-status.mjs", "scripts/track-checkpoint.mjs"],
+      "closes": ["H2", "M6", "L1", "L2", "L3", "L4", "L5"],
+      "deliverables": ["opt-in ToolboxContext recorder that never throws upward", "GET /api/system/info", "SQL registration of app manifest and this plan", "changelog, architecture note, UAT checklist", "Linux CI leg plus coverage"]
+    },
+    {
+      "id": "e",
+      "title": "Integration and release",
+      "firstStep": 1,
+      "lastStep": 100,
+      "owns": ["src/index.ts", "merge commits"],
+      "closes": ["all"],
+      "deliverables": ["foundation seams for parallel work", "route module wiring", "full verification and live acceptance", "v0.2.0 tag and push", "roadmap and close-out evidence"]
+    }
+  ],
+  "phases": [
+    { "name": "P0 foundation", "steps": "1-6", "owner": "orchestrator", "when": "before dispatch" },
+    { "name": "parallel tracks", "steps": "7-83", "owner": "A B C D", "when": "concurrent, isolated worktrees" },
+    { "name": "integration and release", "steps": "84-100", "owner": "orchestrator", "when": "after merges" }
+  ],
+  "globalConstraints": [
+    "Node 22 or newer, TypeScript strict, ESM with explicit js import specifiers",
+    "tests import from dist and npm test builds first",
+    "the daemon must run with no SQL Server reachable; persistence is opt-in via TOOLBOX_NAS_SQL",
+    "no secrets, emails or tokens in stored metadata or logs",
+    "keep the security hooks: constant time token compare, host origin and sec-fetch checks, LAN TLS gate, 0600 settings, keyring stored app password",
+    "keep the family foundation styling and NAS accent 73b5ee",
+    "track file ownership is exclusive; only the orchestrator merges"
+  ]
+}

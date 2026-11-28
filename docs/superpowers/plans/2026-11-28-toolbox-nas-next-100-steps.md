@@ -20,8 +20,9 @@
 - Context item content is capped at 8 000 characters; task titles at 500; checkpoint summaries at 2 000.
 - Keep the security hooks intact: constant-time token compare, `Host`/`Origin`/`Sec-Fetch-Site` checks, LAN gate (specific host + TLS + ≥32-char token), settings written `0o600` via temp-file rename, Gmail App Password in the OS keyring only.
 - Dashboard must keep the family foundation: `WIDGET_HOST_CSS`, `--family-*` tokens, NAS accent `#73b5ee`, night/day theme keyed `toolbox.nas.appearance.theme`, visible `:focus-visible` ring, `prefers-reduced-motion` and `forced-colors` handling.
-- Git: commit per task with the signing override that works on this host — `git -c user.signingkey="C:/Users/vrm/.ssh/id_ed25519_git_signing" commit -m "..."`. Do not amend, do not change git config.
+- Git: commit per task, never amend, never change git config. Commit signing is **not** achievable on this host right now: `git -c user.signingkey="C:/Users/vrm/.ssh/id_ed25519_git_signing" commit` still reports `%G?` = `N`, and the existing family commits (`bb3db05`, `daaab19`, `7e318b9`) are unsigned too. Use a plain `git commit` and do not spend time on signing; annotated tags in Phase E are created the same way.
 - Do not delete superseded files; move them to `D:\_Old_commit_not_done` (repo-container rule in `D:\Projects\toolbox\AGENTS.md`).
+- SQL writes on this host are slow on first touch (see Task D1 "Measured constraints"): pass `commandTimeoutSeconds` up to 60, use `migrate: false` outside `scripts/register-nas.mjs`, and rebuild the store after a timeout instead of reusing it.
 - Track owners are exclusive: **never edit a file owned by another track.** Cross-track needs are met through the `Produces:` contracts below; final wiring happens in Phase E by the orchestrator.
 
 ## File Ownership Map
@@ -1282,6 +1283,13 @@ describe('announce api', () => {
 **Files:**
 - Modify: `package.json`
 - Create: `src/persist.ts`, `test/persist.test.ts`
+
+**Measured constraints on this host (2026-11-28, `scripts/register-nas.mjs` run):**
+
+- The local instance charges a large **first-touch cost per distinct statement** after idle: 6–10 s for the first `SELECT OBJECT_ID(...)`, 10 s for the first `COUNT(*)`, 46 s for the first `agent.ApplyMigration`; repeats of the same statement then return in 0–15 ms. AUTO_CLOSE is off and there are no triggers or blockers, so this is cold cache/plan cost, not a query defect. Always pass `sql.commandTimeoutSeconds` (the package accepts 2–60; the default 20 is too small) and never call `store.init()` with migrations on the daemon's request path.
+- `createPersistence({ migrate: false })` initialises in about a second and is the correct choice for read-only and request-path use. `toolbox-nas` must run migrations **only** from an explicit script (`scripts/register-nas.mjs` already does this), never from `src/index.ts` startup.
+- `store.init()` throws `SQL_ERROR` when the very first statement is cut off; a fresh PowerShell host is required after any timeout (`SQL_RESTART_REQUIRED`), so a retry must build a new `createPersistence` instance rather than reuse the poisoned one.
+- `assertSafeText` rejects credential-shaped prose: the phrase `bearer token` matches the `Bearer <value>` pattern and a stray `name@host.example` matches the email pattern. Any text derived from docs or user input must go through `redact()` in `src/persist.ts` before it reaches `putContext`/`putConfiguration`.
 
 - [ ] **Step 64 — Add the dependency** to `package.json` `dependencies`: `"toolbox-persistence": "file:../toolbox-persistence"`, then `npm install`. Verify with `node -e "import('toolbox-persistence').then(m => console.log(typeof m.createPersistence))"` → `function`.
 
