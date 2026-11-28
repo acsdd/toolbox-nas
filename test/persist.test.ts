@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { createRecorder, persistenceCandidates, redact, scrubText, sqlEnabled, connectStore } from '../dist/persist.js'
+import { createSystemRoutes, systemRoutes } from '../dist/routes/system.js'
+import { APP_VERSION } from '../dist/version.js'
+import { buildApp } from '../dist/server.js'
+import { createServices } from '../dist/services.js'
 
 const calls: Array<{ op: string; args: unknown }> = []
 const stubStore = () => ({
@@ -216,5 +220,56 @@ describe('recorder against the real store signatures', () => {
     assert.equal((await recorder.saveSettings({})).persisted, false)
     assert.equal((await recorder.checkpoint('t', 'c', 'pending', 's')).persisted, false)
     await recorder.close()
+  })
+})
+
+describe('system routes', () => {
+  let home = ''
+  before(async () => { home = await mkdtemp(join(tmpdir(), 'nas-system-')); process.env.TOOLBOX_NAS_HOME = home })
+  after(async () => { delete process.env.TOOLBOX_NAS_HOME; await rm(home, { recursive: true, force: true }) })
+
+  async function boot(routes: Parameters<typeof buildApp>[1]['routes']) {
+    const services = createServices({ fetchImpl: async () => new Response('{}') })
+    await services.init()
+    return { app: buildApp(services, { token: 'test-token', routes }) }
+  }
+
+  it('requires the bearer token like every other /api route', async () => {
+    const { app } = await boot([systemRoutes])
+    const res = await app.inject({ method: 'GET', url: '/api/system/info' })
+    assert.equal(res.statusCode, 401)
+    await app.close()
+  })
+
+  it('reports build, widgets and a disabled persistence footprint', async () => {
+    const { app } = await boot([systemRoutes])
+    const res = await app.inject({ method: 'GET', url: '/api/system/info', headers: { authorization: 'Bearer test-token' } })
+    assert.equal(res.statusCode, 200)
+    const body = res.json()
+    assert.equal(body.app, 'toolbox-nas')
+    assert.equal(body.version, APP_VERSION)
+    assert.deepEqual(body.widgets, ['crypto-watch', 'gmail-announcer', 'resource-monitor'])
+    assert.equal(body.persistence.enabled, false)
+    assert.equal(body.persistence.scope, 'nas/local')
+    assert.equal(body.persistence.readiness, 'disabled')
+    assert.equal(body.persistence.lastErrorCode, null)
+    // No secrets, no home directory, no account addresses.
+    const text = JSON.stringify(body)
+    assert.ok(!text.includes(home), 'must not leak the settings path')
+    assert.ok(!text.includes(tmpdir()), 'must not leak the temp path')
+    assert.ok(!/@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(body.app + body.repo + text))
+    await app.close()
+  })
+
+  it('reflects an injected recorder through the route-module factory', async () => {
+    const recorder = createRecorder({ enabled: true, store: { ...stubStore(), recordToolExecution: async () => ({ persisted: false, errorCode: 'SQL_RESTART_REQUIRED' }) } })
+    await recorder.heartbeat({ route: '/api/healthz', ms: 2, outcome: 'error' })
+    const { app } = await boot([createSystemRoutes({ recorder, widgets: ['crypto-watch'] })])
+    const body = (await app.inject({ method: 'GET', url: '/api/system/info', headers: { authorization: 'Bearer test-token' } })).json()
+    assert.equal(body.persistence.enabled, true)
+    assert.equal(body.persistence.readiness, 'degraded')
+    assert.equal(body.persistence.lastErrorCode, 'SQL_RESTART_REQUIRED')
+    assert.deepEqual(body.widgets, ['crypto-watch'])
+    await app.close()
   })
 })
