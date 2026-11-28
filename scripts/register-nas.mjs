@@ -9,6 +9,16 @@
  *
  * The persistence package lives in the sibling toolbox-persistence checkout by
  * default; override with TOOLBOX_PERSISTENCE when working from a worktree.
+ *
+ * MIGRATION RULE: this is the ONE script allowed to run migrations. It creates
+ * the store without `migrate: false` on purpose, because the schema has to exist
+ * before anything else can be written. Every other entry point — src/persist.ts
+ * (connectStore), scripts/nas-status.mjs, scripts/track-checkpoint.mjs — must
+ * pass `migrate: false`, because on the reference host the first migration
+ * statement measured 46 s and a request path may never block that long. Keep
+ * `--timeout` / commandTimeoutSeconds inside the 2-60 range the package accepts.
+ * A statement that times out poisons the PowerShell host (SQL_RESTART_REQUIRED),
+ * so a retry always builds a fresh createPersistence instance.
  */
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -24,7 +34,8 @@ const server = flag('server', process.env.TOOLBOX_NAS_SQL_SERVER ?? 'localhost')
 const database = flag('database', process.env.TOOLBOX_NAS_SQL_DATABASE ?? 'ToolboxContext')
 // The first write after the instance has been idle pays a cold page-read cost
 // that regularly exceeds the 20s default, so allow the documented maximum.
-const commandTimeoutSeconds = Number(flag('timeout', process.env.TOOLBOX_NAS_SQL_TIMEOUT ?? 55))
+// The package rejects anything outside 2-60, so clamp rather than pass it through.
+const commandTimeoutSeconds = Math.min(60, Math.max(2, Math.round(Number(flag('timeout', process.env.TOOLBOX_NAS_SQL_TIMEOUT ?? 55))) || 55))
 
 const persistenceEntry = process.env.TOOLBOX_PERSISTENCE
   ?? resolve(process.cwd(), '..', 'toolbox-persistence', 'src', 'store.mjs')
@@ -130,7 +141,9 @@ await step('app manifest', () => store.putConfiguration({
     port: 3852,
     entrypoint: 'dist/index.js',
     widgets: ['crypto-watch', 'gmail-announcer', 'resource-monitor'],
-    env: ['TOOLBOX_NAS_HOST', 'TOOLBOX_NAS_PORT', 'TOOLBOX_NAS_TOKEN', 'TOOLBOX_NAS_HOME', 'TOOLBOX_NAS_TLS_CERT', 'TOOLBOX_NAS_TLS_KEY', 'TOOLBOX_NAS_SQL']
+    env: ['TOOLBOX_NAS_HOST', 'TOOLBOX_NAS_PORT', 'TOOLBOX_NAS_TOKEN', 'TOOLBOX_NAS_HOME', 'TOOLBOX_NAS_TLS_CERT', 'TOOLBOX_NAS_TLS_KEY',
+      'TOOLBOX_NAS_SQL', 'TOOLBOX_NAS_SQL_SERVER', 'TOOLBOX_NAS_SQL_DATABASE', 'TOOLBOX_NAS_SQL_TIMEOUT', 'TOOLBOX_NAS_VERSION', 'TOOLBOX_PERSISTENCE'],
+    persistence: { scope: 'nas/local', optIn: 'TOOLBOX_NAS_SQL=1', migrations: 'register-nas.mjs only' }
   }
 }))
 
