@@ -20,7 +20,7 @@ import {
   type TopProcess,
   type WidgetBundleEntry
 } from '@toolbox/widgets'
-import { loadSettings, saveSettings, type StoredSettings } from './config.js'
+import { loadSettings, saveSettings, DEFAULT_SETTINGS, type StoredSettings } from './config.js'
 import { createNativeCredentialStore, type CredentialStore } from './credentials.js'
 import { USER_AGENT } from './version.js'
 import { randomUUID } from 'node:crypto'
@@ -53,14 +53,7 @@ export interface GmailState {
 export function createServices(options: ServicesOptions = {}) {
   const credentials = options.credentialStore ?? createNativeCredentialStore()
   const fetchOptions = { userAgent: USER_AGENT, fetchImpl: options.fetchImpl }
-  const settings: { current: StoredSettings } = {
-    current: {
-      version: 1,
-      cryptoWatchlist: ['bitcoin', 'ethereum', 'solana'],
-      gmail: null,
-      resource: { showProcesses: true }
-    }
-  }
+  const settings: { current: StoredSettings } = { current: structuredClone(DEFAULT_SETTINGS) }
   const crypto: CryptoState = {
     watchlist: [],
     coins: [],
