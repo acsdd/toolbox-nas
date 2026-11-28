@@ -5,8 +5,29 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Services } from './services.js'
 import { DASHBOARD_HTML } from './dashboard.js'
+import { ApiError, badRequest, errorBody, notFound, toApiError } from './errors.js'
 
 export type RouteModule = (app: FastifyInstance, services: Services) => void | Promise<void>
+
+/** Boundary check for list payloads; the empty case stays with the widget so
+ * its message carries the route's stable code. */
+function requireArray(value: unknown, label: string, max: number): unknown[] {
+  if (!Array.isArray(value)) throw badRequest(`${label} must be an array`, 'VALIDATION')
+  if (value.length > max) throw badRequest(`${label} accepts at most ${max} entries`, 'VALIDATION')
+  return value
+}
+
+/** Translate widget-core validation failures into stable 4xx codes.
+ * ApiErrors pass through untouched; generic errors become a safe 500. */
+async function fromWidget<T>(run: () => Promise<T>, code: string): Promise<T> {
+  try { return await run() }
+  catch (cause) {
+    if (cause instanceof ApiError) throw cause
+    const mapped = toApiError(cause)
+    if (mapped.code === 'VALIDATION') throw badRequest(mapped.message, code)
+    throw mapped
+  }
+}
 
 export function buildApp(services: Services, options: { token?: string; host?: string; port?: number; tls?: { key: Buffer; cert: Buffer }; routes?: RouteModule[] } = {}): FastifyInstance {
   const app = Fastify({ logger: false, ...(options.tls ? { https: options.tls } : {}) })
@@ -26,6 +47,14 @@ export function buildApp(services: Services, options: { token?: string; host?: s
     }
   })
 
+  app.setErrorHandler((error, _request, reply) => {
+    const apiError = toApiError(error)
+    void reply.code(apiError.status).send(errorBody(apiError))
+  })
+  app.setNotFoundHandler((_request, reply) => {
+    void reply.code(404).send(errorBody(notFound('No such NAS endpoint')))
+  })
+
   app.get('/', async (_req, reply) => {
     reply.type('text/html; charset=utf-8')
     return DASHBOARD_HTML
@@ -40,17 +69,24 @@ export function buildApp(services: Services, options: { token?: string; host?: s
   // crypto-watch
   app.post('/api/crypto/refresh', async () => services.cryptoRefresh())
   app.post('/api/crypto/watchlist', async (request) =>
-    services.cryptoSetWatchlist((request.body as { watchlist?: unknown })?.watchlist)
+    fromWidget(
+      async () => services.cryptoSetWatchlist(requireArray((request.body as { watchlist?: unknown })?.watchlist, 'watchlist', 25)),
+      'WATCHLIST_EMPTY'
+    )
   )
   app.get('/api/crypto/series', async (request) => {
     const query = request.query as { id?: string; days?: string }
-    return services.cryptoSeries(query.id, Number(query.days))
+    return fromWidget(() => services.cryptoSeries(query.id, Number(query.days)), 'SERIES_RANGE')
   })
 
   // gmail-announcer
   app.get('/api/gmail', async () => services.gmail)
   app.post('/api/gmail/check', async () => services.gmailCheck())
-  app.post('/api/gmail/connect', async (request) => services.gmailConnect(request.body))
+  app.post('/api/gmail/connect', async (request) => {
+    const body = request.body as { email?: unknown; password?: unknown } | undefined
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw badRequest('Expected { email, password }', 'GMAIL_SETUP')
+    return fromWidget(() => services.gmailConnect(body), 'GMAIL_SETUP')
+  })
   app.post('/api/gmail/disconnect', async () => services.gmailDisconnect())
 
   // resource-monitor
@@ -62,7 +98,7 @@ export function buildApp(services: Services, options: { token?: string; host?: s
     reply.type('application/json; charset=utf-8')
     return services.exportWidgets()
   })
-  app.post('/api/widgets/import', async (request) => services.importWidgets(request.body))
+  app.post('/api/widgets/import', async (request) => fromWidget(() => services.importWidgets(request.body), 'BUNDLE_FORMAT'))
 
   // Route modules may be async; Fastify awaits them during ready(), which every
   // caller (listen, inject) triggers, so buildApp itself stays synchronous.
