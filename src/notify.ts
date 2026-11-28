@@ -51,6 +51,11 @@ function redact(detail: string, url: URL): string {
   return out.replace(/([a-z][a-z\d+.-]*:\/\/)[^\s/]*@/gi, '$1***@').slice(0, 200)
 }
 
+/** Normalized http(s) endpoint for a target, or null when it is unusable. Shared with the settings layer. */
+export function webhookUrl(value: unknown): string | null {
+  return safeUrl(value)?.toString() ?? null
+}
+
 export async function deliver(
   target: NotifyTarget,
   notice: MailNotice,
