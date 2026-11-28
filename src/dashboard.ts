@@ -88,6 +88,7 @@ ${WIDGET_HOST_CSS}
   .spark svg { width: 100%; height: 42px; display: block; }
   .spark svg.empty { opacity: .35; }
   .rows { width: 100%; border-collapse: collapse; margin-top: 12px; font: 12px/1.6 var(--family-mono); }
+  .rows caption { text-align: left; margin-bottom: 6px; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
   .rows th { text-align: left; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--border-soft); padding: 4px 6px; }
   .rows td { padding: 4px 6px; border-bottom: 1px solid var(--border-soft); color: var(--text); }
   .mail-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
@@ -126,8 +127,33 @@ ${WIDGET_HOST_CSS}
             <pre id="crypto">…</pre>
             <button id="cryptoRefresh" type="button" onclick="act('/api/crypto/refresh', 'crypto', 'cryptoRefresh')">Refresh prices</button>
           </div>
-          <div class="card" id="card-gmail"><h2>Gmail announcer</h2><pre id="gmail">…</pre><button onclick="act('/api/gmail/check', 'gmail')">Check inbox</button></div>
-          <div class="card" id="card-resource"><h2>Resource monitor</h2><pre id="resource">…</pre><button onclick="act('/api/system/stats', 'resource')">Refresh stats</button></div>
+          <div class="card" id="card-gmail">
+            <h2>Gmail announcer</h2>
+            <div class="field">
+              <label for="gmailEmail">Address</label>
+              <input id="gmailEmail" type="email" autocomplete="username" spellcheck="false" />
+              <label for="gmailPassword">App password (16 characters)</label>
+              <input id="gmailPassword" type="password" autocomplete="one-time-code" />
+              <button id="connectBtn" type="button" onclick="connectGmail()">Connect Gmail</button>
+              <button id="disconnectBtn" type="button" onclick="disconnectGmail()">Disconnect</button>
+            </div>
+            <div class="muted" id="gmailStatus" aria-live="polite"></div>
+            <ul id="gmailList" class="mail-list" aria-label="Recent messages"></ul>
+            <pre id="gmail">…</pre>
+            <button id="gmailCheckBtn" type="button" onclick="act('/api/gmail/check', 'gmail', 'gmailCheckBtn')">Check inbox</button>
+          </div>
+          <div class="card" id="card-resource">
+            <h2>Resource monitor</h2>
+            <pre id="resource">…</pre>
+            <label class="switch"><input id="autoRefresh" type="checkbox" /> Auto refresh (60s)</label>
+            <table id="processTable" class="rows">
+              <caption class="muted">Top processes</caption>
+              <thead><tr><th scope="col">PID</th><th scope="col">Name</th><th scope="col">CPU %</th><th scope="col">Memory</th></tr></thead>
+              <tbody></tbody>
+            </table>
+            <button id="processRefresh" type="button" onclick="loadProcesses()">Refresh processes</button>
+            <button id="resourceStatsBtn" type="button" onclick="act('/api/system/stats', 'resource', 'resourceStatsBtn')">Refresh stats</button>
+          </div>
           <div class="card" id="card-bundle">
             <h2>Widget bundle</h2>
             <pre id="bundle">…</pre>
@@ -261,6 +287,7 @@ async function boot() {
     renderGmail(data.gmail)
     renderResource(data.resource)
     await exportBundle()
+    await loadProcesses()
     showScreen('overview')
     if (!booted) { booted = true; applyAuto() }
   })
@@ -337,12 +364,90 @@ document.getElementById('seriesRange').addEventListener('change', () => renderSp
 function renderGmail(value) {
   if (!value) return
   document.getElementById('gmail').textContent = JSON.stringify(value, null, 2)
+  const status = document.getElementById('gmailStatus')
+  status.textContent = value.configured
+    ? 'Connected as ' + value.email + ' · ' + (value.unread || 0) + ' unread'
+    : 'Not connected — add a Gmail address and an app password.'
+  if (value.error) { status.textContent = 'Gmail: ' + value.error; status.style.color = ERROR_COLOR } else { status.style.color = '' }
+  const list = document.getElementById('gmailList')
+  list.innerHTML = ''
+  for (const message of (value.messages || []).slice(0, 20)) {
+    const item = document.createElement('li')
+    const subject = document.createElement('div')
+    subject.textContent = message.subject || '(no subject)'
+    const from = document.createElement('div')
+    from.className = 'from'
+    from.textContent = [message.from, message.date].filter(Boolean).join(' · ')
+    item.appendChild(subject)
+    item.appendChild(from)
+    list.appendChild(item)
+  }
+  if (!list.children.length) {
+    const item = document.createElement('li')
+    item.textContent = value.configured ? 'No recent messages fetched yet.' : 'Connect an account to list messages.'
+    list.appendChild(item)
+  }
+}
+async function connectGmail() {
+  await safe(() => busy('connectBtn', async () => {
+    const email = document.getElementById('gmailEmail').value.trim()
+    const password = document.getElementById('gmailPassword').value
+    if (!email || !password) throw new Error('Enter the address and its 16-character app password.')
+    const data = await json('/api/gmail/connect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    })
+    document.getElementById('gmailPassword').value = ''
+    renderGmail(data)
+  }))
+}
+async function disconnectGmail() {
+  await safe(() => busy('disconnectBtn', async () => {
+    renderGmail(await json('/api/gmail/disconnect', { method: 'POST' }))
+  }))
+}
+async function loadProcesses() {
+  await safe(() => busy('processRefresh', async () => {
+    const rows = await json('/api/system/processes')
+    const body = document.querySelector('#processTable tbody')
+    body.innerHTML = ''
+    for (const row of (Array.isArray(rows) ? rows : []).slice(0, 15)) {
+      const memory = row.memoryMb == null ? row.memMb : row.memoryMb
+      const tr = document.createElement('tr')
+      for (const value of [row.pid, row.name, row.cpu == null ? '—' : row.cpu, memory == null ? '—' : memory + ' MB']) {
+        const td = document.createElement('td')
+        td.textContent = String(value)
+        tr.appendChild(td)
+      }
+      body.appendChild(tr)
+    }
+    if (!body.children.length) {
+      const tr = document.createElement('tr')
+      const td = document.createElement('td')
+      td.colSpan = 4
+      td.textContent = 'Process reporting is off in the resource widget settings.'
+      tr.appendChild(td)
+      body.appendChild(tr)
+    }
+  }))
 }
 function renderResource(value) {
   if (!value) return
   document.getElementById('resource').textContent = JSON.stringify(value, null, 2)
 }
-function applyAuto() {}
+const AUTOREFRESH_KEY = 'toolbox.nas.autorefresh'
+const AUTOREFRESH_MS = 60000
+let timer = null
+function applyAuto() {
+  const toggle = document.getElementById('autoRefresh')
+  const on = toggle.checked
+  try { localStorage.setItem(AUTOREFRESH_KEY, on ? '1' : '0') } catch {}
+  if (timer) clearInterval(timer)
+  timer = on ? setInterval(() => { boot() }, AUTOREFRESH_MS) : null
+}
+try { document.getElementById('autoRefresh').checked = localStorage.getItem(AUTOREFRESH_KEY) === '1' } catch {}
+document.getElementById('autoRefresh').addEventListener('change', applyAuto)
 function submitToken() {
   const input = document.getElementById('tokenInput')
   const value = input.value.trim()

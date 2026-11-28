@@ -49,4 +49,28 @@ describe('dashboard', () => {
     assert.match(body, /async function saveWatchlist\(/)
     assert.match(body, /function sparkPath\(/)
   })
+
+  it('exposes gmail connect, the process table, busy states and auto refresh', async () => {
+    const body = await page()
+    assert.match(body, /id="gmailEmail"/)
+    assert.match(body, /id="gmailPassword"/)
+    assert.match(body, /connectGmail/)
+    assert.match(body, /disconnectGmail/)
+    assert.match(body, /id="processTable"/)
+    assert.match(body, /\/api\/system\/processes/)
+    assert.match(body, /aria-busy/)
+    assert.match(body, /id="autoRefresh"/)
+    // Plan text said "autorenew"; the key the dashboard persists is autorefresh.
+    assert.match(body, /toolbox\.nas\.autorefresh/)
+    assert.match(body, /type="password"/)
+    // M1: the routes are reachable and their results are rendered, not dumped raw.
+    assert.match(body, /\/api\/gmail\/connect/)
+    assert.match(body, /\/api\/gmail\/disconnect/)
+    assert.match(body, /label for="gmailEmail"/)
+    assert.match(body, /id="gmailList"/)
+    assert.match(body, /async function loadProcesses\(/)
+    assert.match(body, /function applyAuto\(/)
+    // M5: the slow handlers carry a busy button id.
+    assert.match(body, /act\('\/api\/gmail\/check', 'gmail', 'gmailCheckBtn'\)/)
+  })
 })
