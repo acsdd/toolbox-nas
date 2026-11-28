@@ -62,14 +62,32 @@ ${WIDGET_HOST_CSS}
   .hidden { display: none !important; }
   /* Widget host: glued stage on the left, vertical tool rail on the right. */
   .nas-body { height: 100%; }
-  .nas-body .host-screen { padding: 24px 24px 32px; }
+  .nas-body > .content { display: flex; flex-direction: column; min-height: 0; }
+  .nas-body .host-screen { flex: 1 1 auto; min-height: 0; height: auto; padding: 24px 24px 32px; }
   .nas-body .rail-tool { margin-top: 0; background: transparent; font-size: 16px; line-height: 1; }
   .rail-actions { gap: 8px; padding-bottom: 4px; }
+  /* Token panel (M3): the token is entered inline, never through a dialog. */
+  .token-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; margin: 16px 24px 0; border: 1px solid var(--border-soft); border-radius: var(--family-radius-control); background: var(--family-glass-sheen), var(--panel-2); }
+  .token-bar label { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .token-bar input { flex: 1 1 220px; min-width: 180px; padding: 8px 10px; border: 1px solid var(--border-soft); border-radius: var(--family-radius-control); background: var(--bg); color: var(--text); font: 12px/1.4 var(--family-mono); }
+  .token-bar input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .token-bar button { margin-top: 0; }
+  .banner { display: none; margin: 12px 24px 0; padding: 10px 12px; border-left: 3px solid #e0564f; border-radius: var(--family-radius-control); background: color-mix(in srgb, #e0564f 12%, transparent); color: var(--text); }
+  .banner.show { display: block; }
+  [aria-busy="true"] { opacity: .6; cursor: progress; }
+  button:disabled { opacity: .55; cursor: progress; }
 </style>
 </head>
 <body>
   <div class="app-body mode-host nas-body">
     <main class="content">
+      <div class="token-bar" id="tokenBar" role="region" aria-label="Access token">
+        <label for="tokenInput">Access token</label>
+        <input id="tokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="from the daemon startup line or TOOLBOX_NAS_TOKEN" />
+        <button id="tokenSave" type="button">Use token</button>
+        <span id="tokenState" class="muted" aria-live="polite"></span>
+      </div>
+      <div class="banner" id="banner" role="alert" aria-live="assertive"></div>
       <div class="host-screen">
         <h1>toolbox-nas</h1>
         <div class="muted">NAS companion · shares widgets with Toolbox and toolbox-mcp</div>
@@ -128,40 +146,122 @@ function applyTheme(theme) {
 }
 themeButton.addEventListener('click', () => applyTheme(document.documentElement.dataset.theme === 'day' ? 'night' : 'day'))
 try { applyTheme(localStorage.getItem(THEME_KEY) === 'day' ? 'day' : 'night') } catch { applyTheme('night') }
-async function api(path, options = {}) {
-  let token = sessionStorage.getItem('toolbox-nas-token') || ''
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (!token) token = prompt('Enter the Toolbox NAS access token shown at startup:') || ''
-    if (!token) throw new Error('Access token required')
-    const res = await fetch(path, { ...options, headers: { ...options.headers, Authorization: 'Bearer ' + token } })
-    if (res.status !== 401) { sessionStorage.setItem('toolbox-nas-token', token); return res }
-    sessionStorage.removeItem('toolbox-nas-token'); token = ''
-  }
-  throw new Error('Access token was not accepted')
+const TOKEN_KEY = 'toolbox-…oken'
+const ERROR_COLOR = '#e0564f'
+function storedToken() {
+  try { return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || '' } catch { return '' }
 }
-async function act(path, target) {
-  const res = await api(path, { method: 'POST' })
-  document.getElementById(target).textContent = JSON.stringify(await res.json(), null, 2)
+let token = storedToken()
+function setTokenState(text, bad) {
+  const el = document.getElementById('tokenState')
+  el.textContent = text
+  el.className = 'muted'
+  el.style.color = bad ? ERROR_COLOR : ''
+}
+function banner(message) {
+  const el = document.getElementById('banner')
+  el.textContent = message || ''
+  el.classList.toggle('show', Boolean(message))
+}
+async function api(path, options = {}) {
+  if (!token) throw new Error('Enter the access token first.')
+  const res = await fetch(path, { ...options, headers: { ...options.headers, Authorization: 'Bearer ' + token } })
+  if (res.status === 401) { setTokenState('Token rejected.', true); throw new Error('Token rejected — paste the startup token.') }
+  if (res.status === 429) { setTokenState('Too many attempts, wait a minute.', true); throw new Error('Rate limited — retry in a minute.') }
+  setTokenState('Token accepted.', false)
+  return res
+}
+async function json(path, options) {
+  const res = await api(path, options)
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(errorMessage(data, res.status))
+  return data
+}
+/** Track A owns the server error shape; read it defensively so this page works either way. */
+function errorMessage(data, status) {
+  const error = data && data.error
+  if (error && typeof error === 'object') return error.message || error.code || ('Request failed (' + status + ')')
+  if (typeof error === 'string' && error) return error
+  return 'Request failed (' + status + ')'
+}
+async function safe(run) {
+  try { await run() } catch (error) { banner(error && error.message ? error.message : String(error)); return }
+  banner('')
+}
+async function busy(id, run) {
+  const button = document.getElementById(id)
+  if (button) { button.setAttribute('aria-busy', 'true'); button.disabled = true }
+  try { await run() } finally {
+    if (button) { button.removeAttribute('aria-busy'); button.disabled = false }
+  }
+}
+async function act(path, target, buttonId) {
+  const run = async () => {
+    const data = await json(path, { method: 'POST' })
+    if (target === 'crypto') renderCrypto(data)
+    else if (target === 'gmail') renderGmail(data)
+    else if (target === 'resource') renderResource(data)
+    else document.getElementById(target).textContent = JSON.stringify(data, null, 2)
+  }
+  await safe(buttonId ? () => busy(buttonId, run) : run)
 }
 async function exportBundle() {
-  const res = await api('/api/widgets/export')
-  document.getElementById('bundle').textContent = await res.text()
+  await safe(async () => {
+    const res = await api('/api/widgets/export')
+    if (!res.ok) throw new Error('Export failed (' + res.status + ')')
+    document.getElementById('bundle').textContent = await res.text()
+  })
 }
 async function importBundle() {
-  const raw = document.getElementById('importBox').value
-  const res = await api('/api/widgets/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: raw })
-  document.getElementById('importResult').textContent = JSON.stringify(await res.json(), null, 2)
+  await safe(async () => {
+    const raw = document.getElementById('importBox').value
+    const data = await json('/api/widgets/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: raw })
+    document.getElementById('importResult').textContent = JSON.stringify(data, null, 2)
+  })
 }
 async function boot() {
-  const res = await api('/api/overview')
-  const data = await res.json()
-  document.getElementById('crypto').textContent = JSON.stringify(data.crypto, null, 2)
-  document.getElementById('gmail').textContent = JSON.stringify(data.gmail, null, 2)
-  document.getElementById('resource').textContent = JSON.stringify(data.resource, null, 2)
-  exportBundle()
-  showScreen('overview')
+  await safe(async () => {
+    const data = await json('/api/overview')
+    renderCrypto(data.crypto)
+    renderGmail(data.gmail)
+    renderResource(data.resource)
+    await exportBundle()
+    showScreen('overview')
+    if (!booted) { booted = true; applyAuto() }
+  })
 }
-boot()
+let booted = false
+function renderCrypto(value) {
+  if (!value) return
+  document.getElementById('crypto').textContent = JSON.stringify(value, null, 2)
+}
+function renderGmail(value) {
+  if (!value) return
+  document.getElementById('gmail').textContent = JSON.stringify(value, null, 2)
+}
+function renderResource(value) {
+  if (!value) return
+  document.getElementById('resource').textContent = JSON.stringify(value, null, 2)
+}
+function applyAuto() {}
+function submitToken() {
+  const input = document.getElementById('tokenInput')
+  const value = input.value.trim()
+  if (!value) { setTokenState('Paste a token first.', true); return }
+  token = value
+  try { sessionStorage.setItem(TOKEN_KEY, token) } catch {}
+  input.value = ''
+  setTokenState('Token stored for this tab.', false)
+  boot()
+}
+document.getElementById('tokenSave').addEventListener('click', submitToken)
+document.getElementById('tokenInput').addEventListener('keydown', (event) => { if (event.key === 'Enter') submitToken() })
+if (token) {
+  setTokenState('Token loaded from this tab.', false)
+  boot()
+} else {
+  setTokenState('Enter the access token to load the dashboard.', true)
+}
 </script>
 </body>
 </html>`
