@@ -35,4 +35,18 @@ describe('dashboard', () => {
     assert.match(body, /async function busy\(/)
     assert.doesNotMatch(body, /sessionStorage\.setItem\('toolbox-nas-token'/)
   })
+
+  it('exposes a watchlist editor and a sparkline per coin', async () => {
+    const body = await page()
+    assert.match(body, /id="watchlistInput"/)
+    assert.match(body, /saveWatchlist/)
+    assert.match(body, /\/api\/crypto\/watchlist/)
+    assert.match(body, /\/api\/crypto\/series/)
+    assert.match(body, /<svg[^>]*id="spark-/)
+    assert.match(body, /id="seriesRange"/)
+    // M1: the editor is labelled and the range selector is keyboard operable.
+    assert.match(body, /label for="watchlistInput"/)
+    assert.match(body, /async function saveWatchlist\(/)
+    assert.match(body, /function sparkPath\(/)
+  })
 })

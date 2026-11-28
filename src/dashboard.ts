@@ -76,6 +76,25 @@ ${WIDGET_HOST_CSS}
   .banner.show { display: block; }
   [aria-busy="true"] { opacity: .6; cursor: progress; }
   button:disabled { opacity: .55; cursor: progress; }
+  /* Inline editors: one labelled field group per card control. */
+  .field { display: grid; gap: 6px; margin-bottom: 12px; }
+  .field label { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
+  .field input { padding: 8px 10px; border: 1px solid var(--border-soft); border-radius: var(--family-radius-control); background: var(--bg); color: var(--text); font: 12px/1.4 var(--family-mono); }
+  .field select { padding: 8px 10px; border: 1px solid var(--border-soft); border-radius: var(--family-radius-control); background: var(--bg); color: var(--text); font: inherit; }
+  .field button { margin-top: 4px; }
+  :where(input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .sparks { display: grid; gap: 10px; margin-top: 12px; }
+  .spark { display: grid; grid-template-columns: 90px 1fr auto; gap: 10px; align-items: center; }
+  .spark svg { width: 100%; height: 42px; display: block; }
+  .spark svg.empty { opacity: .35; }
+  .rows { width: 100%; border-collapse: collapse; margin-top: 12px; font: 12px/1.6 var(--family-mono); }
+  .rows th { text-align: left; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--border-soft); padding: 4px 6px; }
+  .rows td { padding: 4px 6px; border-bottom: 1px solid var(--border-soft); color: var(--text); }
+  .mail-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
+  .mail-list li { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--border-soft); border-radius: var(--family-radius-control); background: var(--panel-2); }
+  .mail-list .from { font-size: 11px; color: var(--muted); }
+  .switch { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 12px; color: var(--muted); }
+  .switch input { width: 16px; height: 16px; accent-color: var(--accent); }
 </style>
 </head>
 <body>
@@ -92,7 +111,21 @@ ${WIDGET_HOST_CSS}
         <h1>toolbox-nas</h1>
         <div class="muted">NAS companion · shares widgets with Toolbox and toolbox-mcp</div>
         <div class="grid">
-          <div class="card" id="card-crypto"><h2>Crypto watch</h2><pre id="crypto">…</pre><button onclick="act('/api/crypto/refresh', 'crypto')">Refresh prices</button></div>
+          <div class="card" id="card-crypto">
+            <h2>Crypto watch</h2>
+            <div class="field">
+              <label for="watchlistInput">Watchlist (comma separated coin ids)</label>
+              <input id="watchlistInput" type="text" spellcheck="false" />
+              <button id="saveWatchlist" type="button" onclick="saveWatchlist()">Apply watchlist</button>
+              <label for="seriesRange">History range</label>
+              <select id="seriesRange">
+                <option value="1">24 hours</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="90">90 days</option>
+              </select>
+            </div>
+            <div id="sparklines" class="sparks" aria-live="polite"></div>
+            <pre id="crypto">…</pre>
+            <button id="cryptoRefresh" type="button" onclick="act('/api/crypto/refresh', 'crypto', 'cryptoRefresh')">Refresh prices</button>
+          </div>
           <div class="card" id="card-gmail"><h2>Gmail announcer</h2><pre id="gmail">…</pre><button onclick="act('/api/gmail/check', 'gmail')">Check inbox</button></div>
           <div class="card" id="card-resource"><h2>Resource monitor</h2><pre id="resource">…</pre><button onclick="act('/api/system/stats', 'resource')">Refresh stats</button></div>
           <div class="card" id="card-bundle">
@@ -122,6 +155,8 @@ ${WIDGET_HOST_CSS}
 <script>
 const SCREENS = ['crypto', 'gmail', 'resource', 'bundle']
 const THEME_KEY = 'toolbox.nas.appearance.theme'
+const state = { crypto: null }
+let sparkRun = 0
 function showScreen(id) {
   for (const s of SCREENS) {
     document.getElementById('card-' + s).classList.toggle('hidden', id !== 'overview' && id !== s)
@@ -233,8 +268,72 @@ async function boot() {
 let booted = false
 function renderCrypto(value) {
   if (!value) return
+  state.crypto = value
   document.getElementById('crypto').textContent = JSON.stringify(value, null, 2)
+  const input = document.getElementById('watchlistInput')
+  if (Array.isArray(value.watchlist) && document.activeElement !== input) input.value = value.watchlist.join(', ')
+  renderSparks(value)
 }
+function slug(value) { return String(value).toLowerCase().replace(/[^a-z0-9_-]+/g, '-') }
+function pointValue(point) { return Array.isArray(point) ? Number(point[1]) : Number(point && point.p) }
+/** Price history as an SVG polyline point list; accepts [t,p] pairs or {t,p} objects. */
+function sparkPath(points, width, height) {
+  const list = Array.isArray(points) ? points : []
+  const w = width || 160, h = height || 42
+  const ys = list.map(pointValue).filter((n) => Number.isFinite(n))
+  if (ys.length < 2) return ''
+  const min = Math.min.apply(null, ys), max = Math.max.apply(null, ys), span = (max - min) || 1
+  return list.map((point, index) => {
+    const x = (index / Math.max(list.length - 1, 1)) * w
+    const y = h - ((pointValue(point) - min) / span) * (h - 4) - 2
+    return x.toFixed(1) + ',' + y.toFixed(1)
+  }).join(' ')
+}
+async function saveWatchlist() {
+  await safe(() => busy('saveWatchlist', async () => {
+    const watchlist = document.getElementById('watchlistInput').value.split(',').map((s) => s.trim()).filter(Boolean)
+    const data = await json('/api/crypto/watchlist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ watchlist })
+    })
+    renderCrypto(data)
+    await renderSparks(data)
+  }))
+}
+async function renderSparks(cryptoState) {
+  const box = document.getElementById('sparklines')
+  if (!box || !cryptoState) return
+  const run = ++sparkRun
+  const days = document.getElementById('seriesRange').value
+  box.innerHTML = ''
+  for (const coin of (cryptoState.coins || []).slice(0, 6)) {
+    const row = document.createElement('div')
+    row.className = 'spark'
+    const label = document.createElement('span')
+    label.className = 'muted'
+    label.textContent = String(coin.symbol || coin.id || '').toUpperCase()
+    const price = document.createElement('span')
+    price.textContent = coin.price == null ? '—' : '$' + coin.price
+    const plot = document.createElement('div')
+    plot.innerHTML = '<svg id="spark-' + slug(coin.id) + '" viewBox="0 0 160 42" preserveAspectRatio="none" role="img" aria-label="Price history for ' + slug(coin.id) + '"><polyline fill="none" stroke="var(--accent)" stroke-width="1.5" points=""></polyline></svg>'
+    row.appendChild(label)
+    row.appendChild(plot)
+    row.appendChild(price)
+    box.appendChild(row)
+    let series = null
+    try {
+      series = await json('/api/crypto/series?id=' + encodeURIComponent(String(coin.id)) + '&days=' + days)
+    } catch (error) {
+      if (run === sparkRun) price.title = error && error.message ? error.message : 'History unavailable'
+    }
+    if (run !== sparkRun) return
+    const points = sparkPath(series && series.points)
+    if (!points) { plot.querySelector('svg').classList.add('empty'); continue }
+    plot.querySelector('polyline').setAttribute('points', points)
+  }
+}
+document.getElementById('seriesRange').addEventListener('change', () => renderSparks(state.crypto))
 function renderGmail(value) {
   if (!value) return
   document.getElementById('gmail').textContent = JSON.stringify(value, null, 2)
