@@ -5,6 +5,7 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Services } from './services.js'
 import { DASHBOARD_HTML } from './dashboard.js'
+import { APP_NAME, APP_VERSION } from './version.js'
 import { ApiError, badRequest, errorBody, notFound, toApiError } from './errors.js'
 
 export type RouteModule = (app: FastifyInstance, services: Services) => void | Promise<void>
@@ -32,6 +33,7 @@ async function fromWidget<T>(run: () => Promise<T>, code: string): Promise<T> {
 export function buildApp(services: Services, options: { token?: string; host?: string; port?: number; tls?: { key: Buffer; cert: Buffer }; routes?: RouteModule[] } = {}): FastifyInstance {
   const app = Fastify({ logger: false, ...(options.tls ? { https: options.tls } : {}) })
   const token = options.token ?? randomBytes(32).toString('hex')
+  const startedAt = Date.now()
   const allowed = new Set(['127.0.0.1', 'localhost', '[::1]', ...(options.host ? [options.host.toLowerCase()] : [])])
   app.addHook('onRequest', async (request, reply) => {
     let target: URL
@@ -54,6 +56,13 @@ export function buildApp(services: Services, options: { token?: string; host?: s
   app.setNotFoundHandler((_request, reply) => {
     void reply.code(404).send(errorBody(notFound('No such NAS endpoint')))
   })
+
+  app.get('/healthz', async () => ({
+    status: 'ok', app: APP_NAME, version: APP_VERSION,
+    widgets: ['crypto-watch', 'gmail-announcer', 'resource-monitor'],
+    uptimeSec: Math.round((Date.now() - startedAt) / 1000),
+    secure: Boolean(options.tls)
+  }))
 
   app.get('/', async (_req, reply) => {
     reply.type('text/html; charset=utf-8')

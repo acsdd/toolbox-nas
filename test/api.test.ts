@@ -187,4 +187,24 @@ describe('web api', () => {
     await app.close()
   })
 
-  
+  it('serves /healthz without a token and reports the build', async () => {
+    const { app } = await buildTestApp()
+    const res = await app.inject({ method: 'GET', url: '/healthz' })
+    assert.equal(res.statusCode, 200)
+    const body = res.json()
+    assert.equal(body.status, 'ok')
+    assert.equal(body.app, 'toolbox-nas')
+    assert.equal(typeof body.version, 'string')
+    assert.deepEqual(body.widgets, ['crypto-watch', 'gmail-announcer', 'resource-monitor'])
+    assert.ok(Number.isFinite(body.uptimeSec) && body.uptimeSec >= 0)
+    await app.close()
+  })
+
+  it('keeps /api/* protected while / and /healthz are open', async () => {
+    const { app } = await buildTestApp()
+    assert.equal((await app.inject({ method: 'GET', url: '/api/system/stats' })).statusCode, 401)
+    assert.equal((await app.inject({ method: 'GET', url: '/healthz' })).statusCode, 200)
+    assert.equal((await app.inject({ method: 'GET', url: '/' })).statusCode, 200)
+    await app.close()
+  })
+})
