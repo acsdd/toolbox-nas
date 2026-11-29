@@ -470,3 +470,15 @@ export function createServices(options: ServicesOptions = {}) {
 }
 
 export type Services = ReturnType<typeof createServices>
+
+/** Secret-free config view for the nas/settings-snapshot persistence row. */
+export async function settingsSnapshot(services: Services): Promise<Record<string, unknown>> {
+  let bundle: unknown = null
+  try { bundle = JSON.parse(await services.exportWidgets()) } catch { bundle = null }
+  return {
+    watchlist: [...services.crypto.watchlist],
+    gmailConfigured: services.gmail.configured,
+    announce: services.announceStatus().settings,
+    bundle
+  }
+}
