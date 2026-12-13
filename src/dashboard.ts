@@ -49,10 +49,10 @@ ${WIDGET_HOST_CSS}
   :where(button, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   ::selection { background: var(--family-selection); }
   @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
-  @media (forced-colors: active) { :where(button):focus-visible { outline: 2px solid Highlight; } }
+  @media (forced-colors: active) { :is(button, input, select, textarea):focus-visible { outline-color: Highlight !important; } }
   h1 { font-size: 20px; font-weight: 600; letter-spacing: -.02em; margin: 0 0 4px; }
   .muted { color: var(--muted); font-size: 12px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 20px; align-items: start; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px; margin-top: 20px; align-items: start; }
   .card { padding: 18px; border: 1px solid var(--border-soft); border-radius: var(--family-radius-card); background: var(--family-glass-sheen), linear-gradient(180deg, var(--panel), var(--panel-2)); box-shadow: var(--family-glass-shadow); }
   .card h2 { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 12px; font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
   pre { max-height: 280px; margin: 0; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 12px/1.6 var(--family-mono); color: var(--muted); }
@@ -64,7 +64,8 @@ ${WIDGET_HOST_CSS}
   .nas-body { height: 100%; }
   .nas-body > .content { display: flex; flex-direction: column; min-height: 0; }
   .nas-body .host-screen { flex: 1 1 auto; min-height: 0; height: auto; padding: 24px 24px 32px; }
-  .nas-body .rail-tool { margin-top: 0; background: transparent; font-size: 16px; line-height: 1; }
+  .nas-body .rail-tool { margin-top: 0; font-size: 16px; line-height: 1; }
+  .nas-body .rail-tool:not(.active):not(:hover) { background: transparent; }
   .rail-actions { gap: 8px; padding-bottom: 4px; }
   /* Token panel (M3): the token is entered inline, never through a dialog. */
   .token-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; margin: 16px 24px 0; border: 1px solid var(--border-soft); border-radius: var(--family-radius-control); background: var(--family-glass-sheen), var(--panel-2); }
